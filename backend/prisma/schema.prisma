@@ -75,6 +75,7 @@ model Player {
   @@index([firstSeen])
   @@index([lastSeen])
   @@index([isOnline, lastSeen(sort: Desc)])
+  @@index([isBanned, lastSeen])
   @@index([riskScore])
   @@map("players")
 }
@@ -97,6 +98,7 @@ model PlayerSession {
 
 model Event {
   id        BigInt   @id @default(autoincrement())
+  eventId   String?  @unique
   timestamp DateTime @default(now())
   eventType String
   playerId  Int?
@@ -192,3 +194,4 @@ model HourlyMetric {
   @@index([timestamp(sort: Desc)])
   @@map("hourly_metrics")
 }
+
