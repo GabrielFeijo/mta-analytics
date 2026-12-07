@@ -14,6 +14,7 @@ return current
 export class RedisService implements OnModuleDestroy {
     private readonly logger = new Logger(RedisService.name);
     private readonly client: Redis;
+    private readonly subscriberClients = new Set<Redis>();
 
     constructor(private readonly configService: ConfigService) {
         const port = parseInt(this.configService.get<string>('REDIS_PORT') || '6379', 10) || 6379;
@@ -35,6 +36,12 @@ export class RedisService implements OnModuleDestroy {
     }
 
     async onModuleDestroy(): Promise<void> {
+        await Promise.allSettled(
+            Array.from(this.subscriberClients).map(async (sub) => {
+                this.subscriberClients.delete(sub);
+                await sub.quit();
+            }),
+        );
         await this.client.quit();
         this.logger.log('Disconnected from Redis');
     }
@@ -80,6 +87,42 @@ export class RedisService implements OnModuleDestroy {
     async incrementWithTtl(key: string, ttlSeconds: number): Promise<number> {
         const result = await this.client.eval(ATOMIC_INCR_WITH_TTL_LUA, 1, key, ttlSeconds);
         return Number(result);
+    }
+
+    async publish(channel: string, message: string): Promise<number> {
+        return this.client.publish(channel, message);
+    }
+
+    async subscribe(
+        channel: string,
+        handler: (message: string) => void,
+    ): Promise<() => Promise<void>> {
+        const sub = this.client.duplicate();
+        this.subscriberClients.add(sub);
+
+        sub.on('error', (err) => {
+            this.logger.warn(`Redis subscriber error on ${channel}: ${err.message}`);
+        });
+
+        sub.on('message', (msgChannel: string, message: string) => {
+            if (msgChannel === channel) {
+                handler(message);
+            }
+        });
+
+        try {
+            await sub.subscribe(channel);
+        } catch (err) {
+            this.subscriberClients.delete(sub);
+            await sub.quit().catch(() => undefined);
+            throw err;
+        }
+
+        return async () => {
+            this.subscriberClients.delete(sub);
+            await sub.unsubscribe(channel).catch(() => undefined);
+            await sub.quit().catch(() => undefined);
+        };
     }
 
     pipeline() {

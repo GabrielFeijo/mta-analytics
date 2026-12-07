@@ -70,7 +70,6 @@ describe('ApiKeyGuard', () => {
         assert.equal(allowed, true);
         assert.equal(request.serverId, 'garage-main');
 
-        // Replaying the exact signed request must fail anti-replay protection
         await assert.rejects(
             () => guard.canActivate(createMockContext(request)),
             UnauthorizedException,

@@ -13,10 +13,6 @@ export interface CorsSettings {
     credentials: boolean;
 }
 
-/**
- * Resolves safe CORS settings for both HTTP and Socket.IO gateways.
- * Never combines wildcard '*' origin with credentials: true.
- */
 export function resolveCorsSettings(rawOrigin?: string, nodeEnv?: string): CorsSettings {
     const trimmed = rawOrigin?.trim();
     if (!trimmed) {
@@ -51,9 +47,6 @@ function assertPositiveIntegerIfPresent(config: Record<string, unknown>, key: st
     }
 }
 
-/**
- * Validates required environment variables on bootstrap and rejects unsafe defaults in production.
- */
 export function validateEnvironment(
     config: Record<string, unknown> = process.env,
 ): Record<string, unknown> {

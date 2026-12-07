@@ -4,10 +4,6 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { Server, ServerOptions } from 'socket.io';
 import { resolveCorsSettings } from '../config/env.validation';
 
-/**
- * Socket.IO adapter that resolves CORS settings dynamically from ConfigService
- * after ConfigModule has loaded `.env`.
- */
 export class CorsIoAdapter extends IoAdapter {
     private readonly configService: ConfigService;
 

@@ -40,7 +40,7 @@ export class DashboardAnalyticsService {
             this.getOnlinePlayersCount(),
             this.getRecentEvents(10),
             this.economyMetrics.getEconomicSnapshot(),
-            this.prisma.player.count({ where: { riskScore: { gte: 0.5 } } }),
+            this.prisma.player.count({ where: { isBanned: false, riskScore: { gte: 0.5 } } }),
             this.prisma.player.count({
                 where: { firstSeen: { lte: twentyFourHoursAgo } },
             }),

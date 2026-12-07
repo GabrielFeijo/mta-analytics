@@ -24,10 +24,6 @@ type RawBodyRequest = Request & {
     serverId?: string;
 };
 
-/**
- * Parses `MTA_API_KEYS` entries supporting either `serverId:apiKey` pairs or legacy plain keys.
- * Legacy plain keys are hashed into a non-secret `srv_<hex>` identifier so secrets never leak.
- */
 export function parseConfiguredApiKeys(rawKeys: string): ConfiguredApiKey[] {
     return rawKeys
         .split(',')
@@ -135,7 +131,6 @@ export class ApiKeyGuard implements CanActivate {
             try {
                 return await this.redis.setNxEx(replayKey, '1', REPLAY_TTL_SECONDS);
             } catch {
-                // Fall back to bounded local replay map if Redis is temporarily unavailable
             }
         }
 

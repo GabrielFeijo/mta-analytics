@@ -65,10 +65,6 @@ export function resolveSocialRelationType(eventType: string): RelationType {
     }
 }
 
-/**
- * Prevents uninitialized character snapshots on login/quit (no charId and all-zero balances)
- * from overwriting persisted player wealth in PostgreSQL.
- */
 export function shouldApplyPlayerMetrics(eventType: string, data: PlayerMetrics): boolean {
     if (eventType !== 'initial_player_sync' && eventType !== 'player_quit') {
         return true;

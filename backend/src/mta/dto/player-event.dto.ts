@@ -38,6 +38,7 @@ export interface PlayerEventPayload {
     data: PlayerMetrics;
     timestamp?: number;
     serverId?: string;
+    eventId?: string;
 }
 
 class PositionDto {
@@ -88,4 +89,9 @@ export class PlayerEventDto {
     @IsNumber()
     @IsOptional()
     timestamp?: number;
+
+    @IsString()
+    @IsOptional()
+    @MaxLength(128)
+    eventId?: string;
 }

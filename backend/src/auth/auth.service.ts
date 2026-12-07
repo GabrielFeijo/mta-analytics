@@ -29,6 +29,8 @@ export interface ActiveSessionIdentity {
     expiresAt: number;
 }
 
+export const TOKEN_REVOCATION_CHANNEL = 'auth:token-revoked';
+
 const DEFAULT_JWT_EXPIRES_MS = 7 * 24 * 60 * 60 * 1000;
 const SESSION_CACHE_TTL_SECONDS = 60;
 
@@ -40,9 +42,6 @@ const DURATION_MULTIPLIERS_MS: Record<string, number> = {
     d: 24 * 60 * 60 * 1000,
 };
 
-/**
- * Parses JWT duration strings like `15m`, `24h`, `7d`, `3600s` or numeric seconds into ms.
- */
 export function parseDurationToMs(raw: string | undefined, fallbackMs: number): number {
     const trimmed = raw?.trim();
     if (!trimmed) {
@@ -61,9 +60,6 @@ export function parseDurationToMs(raw: string | undefined, fallbackMs: number): 
     return amount * multiplier;
 }
 
-/**
- * Hashes a raw JWT token into a fixed-length SHA-256 hex digest for storage and Redis keys.
- */
 export function hashToken(token: string): string {
     return crypto.createHash('sha256').update(token).digest('hex');
 }
@@ -160,7 +156,7 @@ export class AuthService {
             : Math.ceil(DEFAULT_JWT_EXPIRES_MS / 1000);
 
         await this.markTokenHashRevoked(tokenHash, ttlSeconds);
-        this.notifyRevocation(tokenHash);
+        await this.notifyRevocation(tokenHash);
 
         return { success: true };
     }
@@ -184,7 +180,6 @@ export class AuthService {
                 }
             }
         } catch {
-            // Fall through to DB lookup when Redis is temporarily unavailable
         }
 
         const session = await this.prisma.session.findFirst({
@@ -448,7 +443,7 @@ export class AuthService {
             }
             await pipeline.exec();
         } catch {
-            // Non-fatal cache invalidation
+            return;
         }
     }
 
@@ -464,7 +459,7 @@ export class AuthService {
             const tokenHash = s.token.length === 64 ? s.token : hashToken(s.token);
             const ttlSeconds = Math.max(60, Math.ceil((s.expiresAt.getTime() - now) / 1000));
             await this.markTokenHashRevoked(tokenHash, ttlSeconds);
-            this.notifyRevocation(tokenHash);
+            await this.notifyRevocation(tokenHash);
         }
     }
 
@@ -477,7 +472,7 @@ export class AuthService {
         try {
             await this.redis.set(this.sessionCacheKey(tokenHash), JSON.stringify(identity), 'EX', ttl);
         } catch {
-            // Non-fatal cache write
+            return;
         }
     }
 
@@ -488,13 +483,20 @@ export class AuthService {
             pipeline.del(this.sessionCacheKey(tokenHash));
             await pipeline.exec();
         } catch {
-            // DB session deletion above already invalidates when Redis is offline
+            return;
         }
     }
 
-    private notifyRevocation(tokenHash: string): void {
+    private async notifyRevocation(tokenHash: string): Promise<void> {
         for (const listener of this.revocationListeners) {
             listener(tokenHash);
+        }
+        if (typeof this.redis?.publish === 'function') {
+            try {
+                await this.redis.publish(TOKEN_REVOCATION_CHANNEL, tokenHash);
+            } catch {
+                return;
+            }
         }
     }
 

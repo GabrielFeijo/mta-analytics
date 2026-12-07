@@ -23,12 +23,17 @@ export class MtaService {
     ) {}
 
     async processEvent(event: PlayerEventPayload, serverId?: string): Promise<void> {
+        const resolvedServerId = serverId ?? event.serverId;
         const enriched: PlayerEventPayload = {
             ...event,
-            serverId: serverId ?? event.serverId,
+            serverId: resolvedServerId,
         };
 
-        await this.eventsQueue.add('process-event', enriched, EVENT_JOB_OPTIONS);
+        await this.eventsQueue.add(
+            'process-event',
+            enriched,
+            this.buildEventJobOptions(event, resolvedServerId),
+        );
     }
 
     async processBatchEvents(events: PlayerEventPayload[], serverId?: string): Promise<void> {
@@ -36,16 +41,28 @@ export class MtaService {
             return;
         }
 
-        const jobs = events.map((event) => ({
-            name: 'process-event',
-            data: {
-                ...event,
-                serverId: serverId ?? event.serverId,
-            },
-            opts: EVENT_JOB_OPTIONS,
-        }));
+        const jobs = events.map((event) => {
+            const resolvedServerId = serverId ?? event.serverId;
+            return {
+                name: 'process-event',
+                data: {
+                    ...event,
+                    serverId: resolvedServerId,
+                },
+                opts: this.buildEventJobOptions(event, resolvedServerId),
+            };
+        });
 
         await this.eventsQueue.addBulk(jobs);
+    }
+
+    private buildEventJobOptions(event: PlayerEventPayload, serverId?: string): JobOptions {
+        return {
+            ...EVENT_JOB_OPTIONS,
+            jobId: event.eventId
+                ? `event:${serverId || 'default'}:${event.eventId}`
+                : undefined,
+        };
     }
 
     async updateServerStatus(data: HeartbeatDto, serverId?: string): Promise<void> {

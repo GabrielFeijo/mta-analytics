@@ -50,8 +50,9 @@ export class EconomyMetricsService {
 
     async generateEconomicMetrics(): Promise<EconomicSnapshotDto> {
         const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-        const [aggregate, activePlayersCount, lastMetric] = await Promise.all([
+        const [nonBannedAggregate, activeAggregate, lastMetric] = await Promise.all([
             this.prisma.player.aggregate({
+                where: { isBanned: false },
                 _sum: {
                     money: true,
                     bank: true,
@@ -59,23 +60,36 @@ export class EconomyMetricsService {
                 },
                 _count: { _all: true },
             }),
-            this.prisma.player.count({
+            this.prisma.player.aggregate({
                 where: {
                     isBanned: false,
                     lastSeen: { gte: thirtyDaysAgo },
                 },
+                _sum: {
+                    money: true,
+                    bank: true,
+                },
+                _count: { _all: true },
             }),
             this.prisma.economicMetric.findFirst({
                 orderBy: { timestamp: 'desc' },
             }),
         ]);
 
-        const moneyInCirc = Math.max(0, aggregate._sum.money ?? 0);
-        const bankTotal = Math.max(0, aggregate._sum.bank ?? 0);
-        const dirtyMoney = Math.max(0, aggregate._sum.dirtyMoney ?? 0);
+        const moneyInCirc = Math.max(0, nonBannedAggregate._sum.money ?? 0);
+        const bankTotal = Math.max(0, nonBannedAggregate._sum.bank ?? 0);
+        const dirtyMoney = Math.max(0, nonBannedAggregate._sum.dirtyMoney ?? 0);
         const totalMoney = moneyInCirc + bankTotal;
-        const divisor = activePlayersCount > 0 ? activePlayersCount : aggregate._count._all;
-        const avgPlayerWealth = divisor > 0 ? totalMoney / divisor : 0;
+        const activeTotalMoney =
+            Math.max(0, activeAggregate._sum.money ?? 0) +
+            Math.max(0, activeAggregate._sum.bank ?? 0);
+        const activePlayersCount = activeAggregate._count._all;
+        const avgPlayerWealth =
+            activePlayersCount > 0
+                ? activeTotalMoney / activePlayersCount
+                : nonBannedAggregate._count._all > 0
+                  ? totalMoney / nonBannedAggregate._count._all
+                  : 0;
 
         let inflationRate = 0;
         if (lastMetric && lastMetric.totalMoney > 0) {

@@ -12,10 +12,6 @@ export interface HeatmapCell {
 const SPARSE_INTENSITY_FLOOR = 5;
 const MAX_HEATMAP_RANGE_MS = 31 * 24 * 60 * 60 * 1000;
 
-/**
- * Normalizes cell intensity in [0, 1] while preventing sparse layers (e.g. 1-2 vehicle sales)
- * from appearing at 100% critical heat.
- */
 export function computeCellIntensity(count: number, maxCount: number): number {
     const safeCount = Math.max(0, Number(count) || 0);
     if (safeCount === 0) {

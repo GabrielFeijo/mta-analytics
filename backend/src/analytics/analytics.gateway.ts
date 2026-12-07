@@ -1,4 +1,4 @@
-import { Logger, OnModuleDestroy } from '@nestjs/common';
+import { Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Role } from '@prisma/client';
 import {
@@ -12,7 +12,13 @@ import {
     WebSocketServer,
 } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
-import { AuthJwtPayload, AuthService, hashToken } from '../auth/auth.service';
+import {
+    AuthJwtPayload,
+    AuthService,
+    TOKEN_REVOCATION_CHANNEL,
+    hashToken,
+} from '../auth/auth.service';
+import { RedisService } from '../database/redis.service';
 import { AnalyticsService } from './analytics.service';
 
 interface SocketAuthContext {
@@ -28,10 +34,12 @@ interface ActiveSocketSession {
     socket: Socket;
     userId: number;
     tokenHash: string;
+    exp?: number;
     connectedAt: Date;
 }
 
 const MAX_HEATMAP_RANGE_MS = 31 * 24 * 60 * 60 * 1000;
+const EXPIRY_SWEEP_INTERVAL_MS = 60_000;
 
 @WebSocketGateway({ namespace: 'analytics' })
 export class AnalyticsGateway
@@ -43,14 +51,20 @@ export class AnalyticsGateway
     private readonly logger = new Logger(AnalyticsGateway.name);
     private readonly activeSessions = new Map<string, ActiveSocketSession>();
     private unsubscribeRevocation: (() => void) | null = null;
+    private unsubscribeRedisRevocation: (() => Promise<void>) | null = null;
+    private expirySweepTimer: ReturnType<typeof setInterval> | null = null;
+    private destroyed = false;
 
     constructor(
         private readonly analyticsService: AnalyticsService,
         private readonly jwtService: JwtService,
         private readonly authService: AuthService,
+        @Optional() private readonly redis?: RedisService,
     ) {}
 
     afterInit(server: Namespace): void {
+        this.destroyed = false;
+
         server.use(async (socket, next) => {
             try {
                 const token = this.extractSocketToken(socket);
@@ -86,12 +100,51 @@ export class AnalyticsGateway
         this.unsubscribeRevocation = this.authService.onTokenRevoked((tokenHash) => {
             this.disconnectByTokenHash(tokenHash);
         });
+
+        if (typeof this.redis?.subscribe === 'function') {
+            this.redis
+                .subscribe(TOKEN_REVOCATION_CHANNEL, (tokenHash) => {
+                    this.disconnectByTokenHash(tokenHash);
+                })
+                .then((unsubscribe) => {
+                    if (this.destroyed) {
+                        void unsubscribe().catch(() => undefined);
+                        return;
+                    }
+                    this.unsubscribeRedisRevocation = unsubscribe;
+                })
+                .catch((err: Error) => {
+                    this.logger.warn(
+                        `Failed to subscribe to Redis revocation channel: ${err.message}`,
+                    );
+                });
+        }
+
+        if (!this.expirySweepTimer) {
+            this.expirySweepTimer = setInterval(() => {
+                this.sweepExpiredSessions();
+            }, EXPIRY_SWEEP_INTERVAL_MS);
+            this.expirySweepTimer.unref?.();
+        }
     }
 
     onModuleDestroy(): void {
+        this.destroyed = true;
+
         if (this.unsubscribeRevocation) {
             this.unsubscribeRevocation();
             this.unsubscribeRevocation = null;
+        }
+
+        if (this.unsubscribeRedisRevocation) {
+            const unsub = this.unsubscribeRedisRevocation;
+            this.unsubscribeRedisRevocation = null;
+            void unsub().catch(() => undefined);
+        }
+
+        if (this.expirySweepTimer) {
+            clearInterval(this.expirySweepTimer);
+            this.expirySweepTimer = null;
         }
     }
 
@@ -106,6 +159,7 @@ export class AnalyticsGateway
             socket: client,
             userId: auth.userId,
             tokenHash: auth.tokenHash,
+            exp: auth.exp,
             connectedAt: new Date(),
         });
 
@@ -164,6 +218,11 @@ export class AnalyticsGateway
         client.emit('heatmap:data', heatmapData);
     }
 
+    @SubscribeMessage('unsubscribe:heatmap')
+    handleUnsubscribeHeatmap(@ConnectedSocket() client: Socket): void {
+        client.leave('heatmap-updates');
+    }
+
     @SubscribeMessage('subscribe:players')
     async handleSubscribePlayers(@ConnectedSocket() client: Socket) {
         if (!(await this.ensureSocketAuthenticated(client))) {
@@ -175,6 +234,11 @@ export class AnalyticsGateway
         client.emit('players:list', players);
     }
 
+    @SubscribeMessage('unsubscribe:players')
+    handleUnsubscribePlayers(@ConnectedSocket() client: Socket): void {
+        client.leave('player-updates');
+    }
+
     broadcastEvent(eventType: string, data: unknown): void {
         if (!this.server) {
             return;
@@ -184,6 +248,28 @@ export class AnalyticsGateway
                 ? { timestamp: Date.now(), ...(data as Record<string, unknown>) }
                 : { timestamp: Date.now(), data };
         this.server.emit(eventType, payload);
+    }
+
+    broadcastToRoom(room: string, eventType: string, data: unknown): void {
+        if (!this.server) {
+            return;
+        }
+        const payload =
+            typeof data === 'object' && data !== null
+                ? { timestamp: Date.now(), ...(data as Record<string, unknown>) }
+                : { timestamp: Date.now(), data };
+        this.server.to(room).emit(eventType, payload);
+    }
+
+    sweepExpiredSessions(nowMs: number = Date.now()): void {
+        for (const [socketId, session] of this.activeSessions.entries()) {
+            const auth = (session.socket.data as { auth?: SocketAuthContext } | undefined)?.auth;
+            const exp = auth?.exp ?? session.exp;
+            if (exp && exp * 1000 <= nowMs) {
+                session.socket.disconnect(true);
+                this.activeSessions.delete(socketId);
+            }
+        }
     }
 
     private disconnectByTokenHash(tokenHash: string): void {

@@ -63,9 +63,8 @@ export class MetricProcessor {
         const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
         const staleSessionCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
-        const deletedEvents = await this.pruneNoisyEventsInBatches(cutoffDate);
-
-        const [deletedSessions, markedOffline, closedOrphanSessions] = await Promise.all([
+        const [deletedEvents, deletedSessions, markedOffline] = await Promise.all([
+            this.pruneNoisyEventsInBatches(cutoffDate),
             this.prisma.session.deleteMany({
                 where: { expiresAt: { lt: now } },
             }),
@@ -76,19 +75,64 @@ export class MetricProcessor {
                 },
                 data: { isOnline: false },
             }),
-            this.prisma.playerSession.updateMany({
-                where: {
-                    logoutAt: null,
-                    loginAt: { lt: staleSessionCutoff },
-                    player: { isOnline: false },
-                },
-                data: { logoutAt: now },
-            }),
         ]);
 
+        const closedOrphanSessions = await this.closeOrphanSessions(staleSessionCutoff);
+
         this.logger.log(
-            `Pruned ${deletedEvents} old telemetry events (>${retentionDays}d), ${deletedSessions.count} expired admin sessions, marked ${markedOffline.count} stale players offline, and closed ${closedOrphanSessions.count} orphan sessions.`,
+            `Pruned ${deletedEvents} old telemetry events (>${retentionDays}d), ${deletedSessions.count} expired admin sessions, marked ${markedOffline.count} stale players offline, and closed ${closedOrphanSessions} orphan sessions.`,
         );
+    }
+
+    private async closeOrphanSessions(staleSessionCutoff: Date): Promise<number> {
+        const orphanSessions = await this.prisma.playerSession.findMany({
+            where: {
+                logoutAt: null,
+                loginAt: { lt: staleSessionCutoff },
+                player: { isOnline: false },
+            },
+            select: {
+                id: true,
+                loginAt: true,
+                player: {
+                    select: { lastSeen: true },
+                },
+            },
+            take: 500,
+        });
+
+        if (orphanSessions.length === 0) {
+            return 0;
+        }
+
+        await this.prisma.$transaction(async (tx) => {
+            await Promise.all(
+                orphanSessions.map((session) => {
+                    const effectiveLogoutAt =
+                        session.player.lastSeen.getTime() > session.loginAt.getTime()
+                            ? session.player.lastSeen
+                            : session.loginAt;
+                    const duration = Math.max(
+                        1,
+                        Math.min(
+                            1440,
+                            Math.round(
+                                (effectiveLogoutAt.getTime() - session.loginAt.getTime()) / 60000,
+                            ),
+                        ),
+                    );
+                    return tx.playerSession.update({
+                        where: { id: session.id },
+                        data: {
+                            logoutAt: effectiveLogoutAt,
+                            duration,
+                        },
+                    });
+                }),
+            );
+        });
+
+        return orphanSessions.length;
     }
 
     private async pruneNoisyEventsInBatches(cutoffDate: Date): Promise<number> {

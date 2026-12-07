@@ -35,19 +35,33 @@ export class EventProcessor {
     @Process('process-event')
     async handleEvent(job: Job<PlayerEventPayload>): Promise<void> {
         const event = job.data;
+        const dedupEventId = event.eventId
+            ? `${event.serverId || 'default'}:${event.eventId}`
+            : null;
 
         try {
             const parsedEventTime = event.timestamp ? new Date(event.timestamp) : new Date();
             const eventTime = Number.isNaN(parsedEventTime.getTime())
                 ? new Date()
                 : parsedEventTime;
-            const extractedMetrics = shouldApplyPlayerMetrics(event.eventType, event.data || {})
+            const applyMetrics = shouldApplyPlayerMetrics(event.eventType, event.data || {});
+            const extractedMetrics = applyMetrics
                 ? extractPlayerMetrics(event.data || {})
                 : {};
             const isRecent = Date.now() - eventTime.getTime() <= ONLINE_WINDOW_MS;
             const isQuit = event.eventType === 'player_quit';
 
             const outcome = await this.prisma.$transaction(async (tx) => {
+                if (dedupEventId) {
+                    const existingEvent = await tx.event.findUnique({
+                        where: { eventId: dedupEventId },
+                        select: { id: true },
+                    });
+                    if (existingEvent) {
+                        return { duplicate: true as const };
+                    }
+                }
+
                 const existing = await tx.player.findUnique({
                     where: { serial: event.playerSerial },
                     select: {
@@ -70,19 +84,19 @@ export class EventProcessor {
                         isOnline: isQuit ? false : isRecent,
                         ...extractedMetrics,
                     },
-                    update: {
-                        lastUsername: event.playerName,
-                        ...(isQuit
-                            ? { isOnline: false }
-                            : isNewerThanLastSeen
-                              ? { lastSeen: eventTime, isOnline: isRecent }
-                              : {}),
-                        ...extractedMetrics,
-                    },
+                    update: isNewerThanLastSeen
+                        ? {
+                              lastUsername: event.playerName,
+                              lastSeen: eventTime,
+                              isOnline: isQuit ? false : isRecent,
+                              ...extractedMetrics,
+                          }
+                        : {},
                 });
 
                 const createdEvent = await tx.event.create({
                     data: {
+                        eventId: dedupEventId,
                         eventType: event.eventType,
                         playerId: player.id,
                         positionX: event.position?.x,
@@ -107,6 +121,7 @@ export class EventProcessor {
                     event,
                     player.id,
                     eventTime,
+                    isNewerThanLastSeen,
                 );
 
                 if (isSocialEvent(event.eventType)) {
@@ -126,25 +141,46 @@ export class EventProcessor {
                 );
 
                 return {
+                    duplicate: false as const,
                     playerId: player.id,
                     createdEvent,
                     sessionTransition,
                 };
             });
 
-            if (outcome.sessionTransition) {
-                await this.invalidateOnlineCountCache();
-                const onlinePlayers = await this.dashboardAnalytics.getOnlinePlayersCount();
-                this.gateway.broadcastEvent(outcome.sessionTransition, {
-                    playerId: outcome.playerId,
-                    onlinePlayers,
-                });
+            if (outcome.duplicate) {
+                return;
             }
 
-            if (!isNoisyStreamEvent(event.eventType)) {
-                this.gateway.broadcastEvent('event:new', outcome.createdEvent);
+            try {
+                if (outcome.sessionTransition) {
+                    await this.invalidateOnlineCountCache();
+                    const onlinePlayers = await this.dashboardAnalytics.getOnlinePlayersCount();
+                    this.gateway.broadcastEvent(outcome.sessionTransition, {
+                        playerId: outcome.playerId,
+                        onlinePlayers,
+                    });
+                }
+
+                if (!isNoisyStreamEvent(event.eventType)) {
+                    this.gateway.broadcastEvent('event:new', outcome.createdEvent);
+                }
+            } catch (sideEffectError) {
+                this.logger.warn(
+                    `Post-commit side effect failed for event ${event.eventType}: ${(sideEffectError as Error).message}`,
+                );
             }
         } catch (error) {
+            if (
+                dedupEventId &&
+                error instanceof Prisma.PrismaClientKnownRequestError &&
+                error.code === 'P2002' &&
+                this.isEventIdUniqueViolation(error)
+            ) {
+                this.logger.debug(`Ignoring duplicate event ${dedupEventId}`);
+                return;
+            }
+
             this.logger.error(
                 `Error processing event ${event?.eventType}`,
                 (error as Error).stack,
@@ -153,15 +189,27 @@ export class EventProcessor {
         }
     }
 
+    private isEventIdUniqueViolation(error: Prisma.PrismaClientKnownRequestError): boolean {
+        const target = error.meta?.target;
+        if (!target) {
+            return true;
+        }
+        if (Array.isArray(target)) {
+            return target.includes('eventId');
+        }
+        return typeof target === 'string' && target.includes('eventId');
+    }
+
     private async handleSessionLifecycle(
         tx: Prisma.TransactionClient,
         event: PlayerEventPayload,
         playerId: number,
         eventTime: Date,
+        isNewerThanLastSeen: boolean,
     ): Promise<'player:online' | 'player:offline' | null> {
         if (event.eventType === 'player_join') {
             await tx.playerSession.updateMany({
-                where: { playerId, logoutAt: null },
+                where: { playerId, logoutAt: null, loginAt: { lte: eventTime } },
                 data: { logoutAt: eventTime },
             });
             await tx.playerSession.create({
@@ -171,7 +219,7 @@ export class EventProcessor {
                     ip: event.data?.ip ? String(event.data.ip) : undefined,
                 },
             });
-            return 'player:online';
+            return isNewerThanLastSeen ? 'player:online' : null;
         }
 
         if (event.eventType !== 'player_quit') {
@@ -179,7 +227,7 @@ export class EventProcessor {
         }
 
         const openSession = await tx.playerSession.findFirst({
-            where: { playerId, logoutAt: null },
+            where: { playerId, logoutAt: null, loginAt: { lte: eventTime } },
             orderBy: { loginAt: 'desc' },
         });
 
@@ -198,7 +246,7 @@ export class EventProcessor {
             });
         }
 
-        return 'player:offline';
+        return isNewerThanLastSeen ? 'player:offline' : null;
     }
 
     private async handleSocialEvent(
@@ -207,16 +255,8 @@ export class EventProcessor {
         playerId: number,
         eventTime: Date,
     ): Promise<void> {
-        const targetPlayerId = Number(event.data?.targetPlayerId);
-        if (!Number.isInteger(targetPlayerId) || targetPlayerId <= 0 || targetPlayerId === playerId) {
-            return;
-        }
-
-        const targetExists = await tx.player.findUnique({
-            where: { id: targetPlayerId },
-            select: { id: true },
-        });
-        if (!targetExists) {
+        const targetPlayerId = await this.resolveSocialTargetId(tx, event, playerId);
+        if (!targetPlayerId) {
             return;
         }
 
@@ -244,6 +284,34 @@ export class EventProcessor {
                 lastSeen: eventTime,
             },
         });
+    }
+
+    private async resolveSocialTargetId(
+        tx: Prisma.TransactionClient,
+        event: PlayerEventPayload,
+        playerId: number,
+    ): Promise<number | null> {
+        const rawSerial = event.data?.targetSerial;
+        if (typeof rawSerial === 'string' && rawSerial.trim().length > 0) {
+            const target = await tx.player.findUnique({
+                where: { serial: rawSerial.trim() },
+                select: { id: true },
+            });
+            if (target) {
+                return target.id === playerId ? null : target.id;
+            }
+        }
+
+        const rawId = Number(event.data?.targetPlayerId);
+        if (!Number.isInteger(rawId) || rawId <= 0 || rawId === playerId) {
+            return null;
+        }
+
+        const target = await tx.player.findUnique({
+            where: { id: rawId },
+            select: { id: true },
+        });
+        return target ? target.id : null;
     }
 
     private async handleEconomicEvent(
@@ -317,7 +385,7 @@ export class EventProcessor {
         try {
             await this.redis.del('metrics:online_players');
         } catch {
-            // Non-fatal cache invalidation
+            return;
         }
     }
 }

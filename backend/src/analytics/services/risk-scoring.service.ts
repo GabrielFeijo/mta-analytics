@@ -13,11 +13,6 @@ function clampUnit(value: number): number {
     return Math.round(Math.max(0, Math.min(1, value)) * 1000) / 1000;
 }
 
-/**
- * Pure risk scoring step on a normalized 0.0 - 1.0 scale.
- * Evaluates dirtyMoney increases (delta) rather than static balances, and penalizes
- * killers rather than victims on `player_wasted`.
- */
 export function computeNextRiskScore(
     currentScore: number,
     event: PlayerEventPayload,
