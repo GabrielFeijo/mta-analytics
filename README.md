@@ -1,6 +1,6 @@
 # 📊 MTA Analytics
 
-> Plataforma full-stack de telemetria, auditoria econômica, cartografia térmica e detecção de anomalias em tempo real para **MTA:SA Roleplay**, composta por coletor Lua 100% server-side com assinatura HMAC-SHA256, API NestJS + Prisma + Bull/Redis, WebSocket autenticado e dashboard SPA projetado no design system **"Garage Night"** em conjunto com o `mta_radar`, o `mta_racing` e o `mta_speedometer`.
+> Plataforma full-stack de telemetria, auditoria econômica, cartografia térmica e detecção de anomalias em tempo real para **MTA:SA Roleplay**, composta por coletor Lua 100% server-side com assinatura HMAC-SHA256 e spool local, API NestJS + Prisma + Bull/Redis, WebSocket autenticado multi-réplica e dashboard SPA projetado no design system **"Garage Night"** em conjunto com o `mta_radar`, o `mta_racing` e o `mta_speedometer`.
 
 [![MTA:SA](https://img.shields.io/badge/MTA%3ASA-%3E%3D1.5.9-1E2024?style=flat)](https://multitheftauto.com/)
 [![Lua](https://img.shields.io/badge/Lua-Server--Only_%2B_HMAC--SHA256-2C2D72?logo=lua&logoColor=white)](https://www.lua.org/)
@@ -40,12 +40,11 @@
 
 ## 🎯 Destaques
 
-- **Coletor Lua 100% Server-Side & Blindado (`mta_analytics_resource`)**: credenciais (`API.key` e `API.secret`) isoladas exclusivamente em [`server/config.lua`](mta_analytics_resource/server/config.lua) sem exposição ao client, assinatura **HMAC-SHA256 RFC 2104** real sobre `timestamp .. "." .. body` ([`crypto.lua`](mta_analytics_resource/server/core/crypto.lua)), sanitização contra tabelas vazias no `toJSON` ([`utils.lua`](mta_analytics_resource/server/core/utils.lua)), agregação de rajadas de dano (`onPlayerDamage`) em janela de `1500ms` ([`combat-events.lua`](mta_analytics_resource/server/collectors/combat-events.lua)) e **Circuit Breaker FSM** (`CLOSED` / `OPEN` / `HALF_OPEN`) com backoff exponencial até `300s` e descarte de erros `4xx` sem travar a fila ([`request.lua`](mta_analytics_resource/server/core/request.lua)).
-- **Backend NestJS Seguro & Endurecido**: [`ApiKeyGuard`](backend/src/common/guards/api-key.guard.ts) com `crypto.timingSafeEqual` e janela anti-replay de `±5 min`, middlewares `helmet` e `compression`, CORS restrito por `CORS_ORIGIN`, validação fail-fast de variáveis de ambiente ([`env.validation.ts`](backend/src/common/config/env.validation.ts)), rate limiting em Redis para `/auth/login` e `/auth/register` ([`rate-limit.guard.ts`](backend/src/common/guards/rate-limit.guard.ts)), RBAC por `Role`, revogação real de sessão via `POST /api/auth/logout` + denylist no Redis e WebSocket `/analytics` com verificação JWT real ([`analytics.gateway.ts`](backend/src/analytics/analytics.gateway.ts)).
-- **Processamento Assíncrono, SQL Nativo & Motor de Risco (`0.0–1.0`)**: ingestão em lote com retries exponenciais na Bull Queue + pipeline Redis ([`mta.service.ts`](backend/src/mta/mta.service.ts)), serviços SRP em `backend/src/analytics/services/`, agregações SQL diretas no PostgreSQL para mapa de calor (`FLOOR("positionX" / gridSize)`), massa monetária (`SUM(money + bank)` + `dirtyMoney`) e fluxo de 7 dias (`DATE_TRUNC('day', timestamp)`), cálculo automático de `riskScore` ([`risk-scoring.service.ts`](backend/src/analytics/services/risk-scoring.service.ts)) e job diário de retenção de posições/sessões (`EVENT_RETENTION_DAYS=14`).
-- **Design System "Garage Night" Compartilhado**: paleta noturna de alta legibilidade definida em [`tokens.css`](frontend/src/styles/tokens.css) (`#0F1012` / `#16171A` / `#1E2024`, **Sinal `#D9482F`**, **Latão `#C8A455`**, **Sálvia `#7FA37A`**, **Âmbar `#D49B3F`**), fontes locais embarcadas (`Barlow Condensed`, `Inter Tight`, `JetBrains Mono`) com números tabulares (`tabular-nums`) e cartografia noturna de San Andreas (`map-garage-night.png`).
-- **Frontend SPA Modular (`kebab-case`) & WebSocket Único**: conexão Socket.IO única compartilhada por [`AnalyticsSocketProvider`](frontend/src/contexts/analytics-socket-context.tsx), [`useAuthStore`](frontend/src/stores/auth-store.ts) como fonte única de sessão, busca de pilotos com debounce (`300ms`), janelas dinâmicas (`6H | 24H | 7D`), drawer responsivo para mobile ([`app-layout.tsx`](frontend/src/components/layout/app-layout.tsx)) e **Modo Snapshot Local** isolado em [`telemetry-snapshot.ts`](frontend/src/mocks/telemetry-snapshot.ts) com banner explícito.
-- **Integração Direta com o Ecossistema RP**: auditoria unificada de corridas clandestinas (`mta_racing` em dinheiro limpo e blocos sujos), concessionárias (`carshop`), lojas, oficinas, postos e radares de trânsito (`fine_issued` com placa e autuação).
+- **Coletor Lua 100% Server-Side & Resiliente (`mta_analytics_resource`)**: credenciais configuradas via [`server/secrets.json`](mta_analytics_resource/server/secrets.example.json) ou `settings.xml` do MTA (sem expor segredos ao client), `eventId` único por evento (`MtaAnalyticsUtils.generateEventId()`), relógio monotônico ancorado (`nowMs()`), spool local de contingência em `server/pending-spool.json` persistido no `onResourceStop` e restaurado no `onResourceStart`, resolução automática de `targetPlayer` para `targetSerial`/`targetName` no `logEvent`, assinatura **HMAC-SHA256 RFC 2104** ([`crypto.lua`](mta_analytics_resource/server/core/crypto.lua)), agregação de dano em `1500ms` ([`combat-events.lua`](mta_analytics_resource/server/collectors/combat-events.lua)) e **Circuit Breaker FSM** ([`request.lua`](mta_analytics_resource/server/core/request.lua)).
+- **Backend NestJS Idempotente, Seguro & Auditado**: [`ApiKeyGuard`](backend/src/common/guards/api-key.guard.ts) com `crypto.timingSafeEqual` e janela anti-replay (`±5 min`), idempotência ponta a ponta via `eventId` (`jobId` determinístico na Bull Queue + índice único PostgreSQL `events_eventId_key` + isolamento de side-effects pós-commit), proteção contra eventos fora de ordem (`isNewerThanLastSeen` e `loginAt <= eventTime`), `GET /api/health` ([`health.controller.ts`](backend/src/health/health.controller.ts)), CRUD RBAC de operadores (`/api/auth/operators`), cálculo de `avgPlayerWealth` alinhado a jogadores ativos não banidos, prune sequencial com duração de sessões órfãs ([`metric.processor.ts`](backend/src/analytics/processors/metric.processor.ts)), CTE single-scan SQL em [`ResourceFinesAnalyticsService`](backend/src/analytics/services/resource-fines-analytics.service.ts) e revogação WebSocket multi-réplica via Redis Pub/Sub (`auth:token-revoked`) + sweep de expiração a cada `60s` ([`analytics.gateway.ts`](backend/src/analytics/analytics.gateway.ts)).
+- **Frontend SPA Modular (`kebab-case`) & Resiliente**: roteamento com code-splitting (`React.lazy` + `Suspense`), `ErrorBoundary` global ([`error-boundary.tsx`](frontend/src/components/common/error-boundary.tsx)), chunks manuais de vendors no Vite (`vendor-react`, `vendor-charts`, `vendor-query`, `vendor-socket`), resolução automática de `WS_URL` em produção ([`ws-url.ts`](frontend/src/lib/ws-url.ts)), rota `/operators` exclusiva para `ADMIN`, ficha do piloto com abas `Timeline (24h)`, `Transações` e `Sessões` (IP condicionado ao RBAC), Modo Snapshot Local ([`telemetry-snapshot.ts`](frontend/src/mocks/telemetry-snapshot.ts)) e suíte de testes offline (`npm test`).
+- **Infraestrutura Docker Pronta para Produção**: [`docker-compose.yml`](docker-compose.yml) na raiz orquestra `postgresql`, `redis`, `backend-migrate` (target `migrator`), `backend` (target `runner` sem `npx`) e `frontend` Nginx com proxy reverso para `/api/` e `/socket.io/`, `/healthz` e cabeçalhos de segurança/CSP, além de [`backend/docker-compose.yml`](backend/docker-compose.yml) para desenvolvimento local.
+- **Design System "Garage Night" & Ecossistema RP**: paleta noturna de alta legibilidade em [`tokens.css`](frontend/src/styles/tokens.css), fontes locais embarcadas e auditoria unificada de corridas clandestinas (`mta_racing`), concessionárias (`carshop`), lojas, oficinas, postos e radares de trânsito (`fine_issued`).
 
 ---
 
@@ -55,9 +54,10 @@
 
 | Grupo | Endpoint | Autenticação | Finalidade |
 | :--- | :--- | :--- | :--- |
+| **Saúde** | `GET /api/health` | Público | Verifica conectividade com PostgreSQL e Redis (`200` ou `503`) |
 | **Ingestão MTA** | `POST /api/mta/event` · `POST /api/mta/events/batch` · `POST /api/mta/heartbeat` | HMAC-SHA256 + `x-api-key` | Recebe evento unitário, lote (`1..200`) e pulso de saúde do servidor |
 | **Autenticação** | `POST /api/auth/login` · `POST /api/auth/register` | Público (Rate-Limit Redis) | Autentica operador ou registra (1º admin livre; demais restritos) |
-| **Sessão** | `GET /api/auth/me` · `POST /api/auth/logout` | JWT Bearer | Perfil do operador autenticado e revogação de token/sessão |
+| **Sessão & RBAC** | `GET /api/auth/me` · `POST /api/auth/logout` · `GET/POST /api/auth/operators` · `PATCH /api/auth/operators/:id/role` · `DELETE /api/auth/operators/:id` | JWT Bearer (`ADMIN` em `/operators`) | Perfil, revogação de sessão e gestão completa de operadores |
 | **Analytics** | `GET /api/analytics/dashboard` · `server-status` · `overview` · `heatmap` · `events/recent` · `players/:id/activity` · `resources` · `fines` | JWT Bearer | KPIs do painel, status do servidor, fluxo 7d, heatmap SQL, recursos e multas |
 | **Jogadores** | `GET /api/players/online` · `search?q=` · `:id` · `:id/stats` | JWT Bearer | Jogadores ativos (últimos 5 min), busca global e ficha completa |
 | **Economia** | `GET /api/economy/snapshot` · `timeseries` · `transactions/recent` · `transactions/player/:id` | JWT Bearer | Snapshot monetário, séries (`24h`/`7d`/`30d`) e livro-razão |
@@ -66,7 +66,7 @@
 
 | Direção | Evento | Payload / Comportamento |
 | :--- | :--- | :--- |
-| **Conexão** | `connect` (`auth: { token }`) | Valida JWT + checagem de revogação e emite `initial-data` |
+| **Conexão** | `connect` (`auth: { token }`) | Valida JWT + checagem de revogação (Redis + Pub/Sub) e emite `initial-data` |
 | **Cliente → Servidor** | `subscribe:heatmap` · `subscribe:players` | Entra na sala e recebe `heatmap:data` ou `players:list` |
 | **Servidor → Cliente** | `event:new` · `player:online` · `player:offline` · `economy:update` | Atualiza feed, contagem online e snapshot econômico em tempo real |
 
@@ -76,11 +76,10 @@
 - `logMoneyChange(player, amount, newBalance, changeSource)` (`server`) → registra variação direta de saldo (`player_money_change`)
 - `logVehiclePurchase(player, model, price, paymentMethod)` (`server`) → registra aquisição em concessionária (`vehicle_purchase`)
 - `logFine(player, amount, reason, plate)` (`server`) → registra autuação de radar/trânsito (`fine_issued`)
-- `logEvent(player, eventType, data)` (`server`) → registra evento customizado de qualquer resource externo
+- `logEvent(player, eventType, data)` (`server`) → registra evento customizado resolvendo automaticamente `targetPlayer` em `targetSerial`/`targetName`
 - `getQueueStatus()` (`server`) → retorna `{ pending, totalQueued, totalDropped, circuitOpen, circuitState, inFlight }`
 
 ```lua
--- Exemplo em outro resource server-side
 exports["mta_analytics_resource"]:logTransaction(player, "race_dirty_earn", 45000, "1º Lugar — High Stakes: El Corona")
 exports["mta_analytics_resource"]:logFine(player, 4800, "Radar 198 km/h — Mulholland", "R34-9981")
 ```
@@ -91,97 +90,93 @@ exports["mta_analytics_resource"]:logFine(player, 4800, "Radar 198 km/h — Mulh
 
 ```text
 [MTA-ANALYTICS]/
-├── backend/                                        # API NestJS + Bull Queue + Prisma ORM
+├── backend/                                          # API NestJS + Bull Queue + Prisma ORM
 │   ├── prisma/
-│   │   ├── migrations/                             # Histórico versionado de migrations SQL
-│   │   └── schema.prisma                           # Modelos Admin, Session, Player, Event, Transaction, Metrics
+│   │   ├── migrations/                               # 5 migrations SQL (incl. hardening e idempotência)
+│   │   └── schema.prisma                             # Modelos Admin, Session, Player, Event, Transaction, Metrics
 │   ├── src/
 │   │   ├── analytics/
-│   │   │   ├── dto/analytics-query.dto.ts          # Validação de queries (heatmap, hours, limit)
-│   │   │   ├── processors/
-│   │   │   │   ├── event-mapper.ts                 # Mapeamento puro de métricas e transações (+ .spec.ts)
-│   │   │   │   ├── event.processor.ts              # Consumer Bull de eventos, sessões e risco
-│   │   │   │   └── metric.processor.ts             # Cron horário (economia/online) e retenção diária
-│   │   │   ├── services/
-│   │   │   │   ├── dashboard-analytics.service.ts  # KPIs, tendências, heartbeat e timeline do piloto
-│   │   │   │   ├── economy-metrics.service.ts      # Snapshot e overview 7d via SQL agregado
-│   │   │   │   ├── heatmap-analytics.service.ts    # Grid espacial SQL (FLOOR / LIMIT 2000)
-│   │   │   │   ├── resource-fines-analytics.service.ts # Agregação de lojas, corridas e multas
-│   │   │   │   └── risk-scoring.service.ts         # Motor de score de anomalia 0.0–1.0 (+ .spec.ts)
-│   │   │   ├── analytics.controller.ts             # Endpoints REST /api/analytics/*
-│   │   │   ├── analytics.gateway.ts                # Gateway Socket.IO /analytics autenticado via JWT
-│   │   │   ├── analytics.module.ts                 # Registro de filas Bull e serviços SRP
-│   │   │   └── analytics.service.ts                # Fachada e agendamento de jobs recorrentes
-│   │   ├── auth/
-│   │   │   ├── dto/auth.dto.ts                     # DTOs LoginDto e RegisterDto
-│   │   │   ├── strategies/jwt.strategy.ts          # Estratégia Passport JWT com checagem de revogação
-│   │   │   ├── auth.controller.ts                  # Login, registro, perfil e logout com rate limit
-│   │   │   ├── auth.module.ts                      # Configuração JWT e Passport
-│   │   │   └── auth.service.ts                     # Autenticação, bootstrap de 1º admin e denylist Redis
-│   │   ├── common/
-│   │   │   ├── config/env.validation.ts            # Validação fail-fast de variáveis de ambiente
-│   │   │   ├── decorators/                         # Decorators @RateLimit e @Roles
-│   │   │   └── guards/                             # ApiKeyGuard (+ .spec.ts), JwtAuthGuard, RateLimitGuard, RolesGuard
-│   │   ├── database/                               # PrismaService e RedisService (ioredis + pipeline)
-│   │   ├── economy/                                # Endpoints e validações de economia e transações (+ .spec.ts)
-│   │   ├── mta/                                    # DTOs e ingestão autenticada do resource Lua
-│   │   ├── players/                                # Consulta de jogadores online, busca e estatísticas
-│   │   ├── app.module.ts                           # Módulo raiz (Config, Bull, módulos de domínio)
-│   │   └── main.ts                                 # Bootstrap HTTP (helmet, compression, rawBody, CORS, pipes)
-│   ├── .env.example                                # Template de configuração do backend
-│   ├── docker-compose.yml                          # PostgreSQL 16 + Redis 7 com healthchecks
-│   ├── package.json                                # Dependências enxutas e scripts (type-check, build, test)
-│   └── README.md                                   # Documentação específica do backend
-├── frontend/                                       # Painel SPA React + Vite + Tailwind CSS (Garage Night)
-│   ├── public/
-│   │   ├── assets/map-garage-night.png             # Cartografia noturna de San Andreas para o heatmap
-│   │   └── fonts/                                  # Barlow Condensed, Inter Tight e JetBrains Mono
+│   │   │   ├── dto/analytics-query.dto.ts            # Validação de queries (heatmap, hours, limit)
+│   │   │   ├── processors/                           # event-mapper, event.processor (idempotente), metric.processor (+ .spec.ts)
+│   │   │   ├── services/                             # dashboard, economy-metrics, heatmap, resource-fines (CTE), risk-scoring (+ .spec.ts)
+│   │   │   ├── analytics.controller.ts               # Endpoints REST /api/analytics/*
+│   │   │   ├── analytics.gateway.ts                  # Gateway Socket.IO /analytics + Pub/Sub + sweep 60s (+ .spec.ts)
+│   │   │   ├── analytics.module.ts                   # Registro de filas Bull e serviços SRP
+│   │   │   └── analytics.service.ts                  # Fachada e agendamento de jobs recorrentes
+│   │   ├── auth/                                     # Login, registro, logout, /operators RBAC e Pub/Sub (+ .spec.ts)
+│   │   ├── common/                                   # env.validation, CorsIoAdapter, decorators e guards (+ .spec.ts)
+│   │   ├── database/                                 # PrismaService e RedisService (pipeline + Pub/Sub)
+│   │   ├── economy/                                  # Endpoints e validações de economia e transações (+ .spec.ts)
+│   │   ├── health/                                   # HealthController (GET /api/health)
+│   │   ├── mta/                                      # DTOs e ingestão autenticada com jobId determinístico
+│   │   ├── players/                                  # Jogadores online, busca e ficha com IP por RBAC (+ .spec.ts)
+│   │   ├── app.integration.spec.ts                   # Testes de integração NestJS
+│   │   ├── app.module.ts                             # Módulo raiz NestJS
+│   │   └── main.ts                                   # Bootstrap HTTP (helmet, compression, trust proxy, CORS)
+│   ├── .env.example                                  # Template de configuração do backend
+│   ├── Dockerfile                                    # Multi-stage (builder, migrator, runner sem npx)
+│   ├── docker-compose.yml                            # PostgreSQL 16 + Redis 7 para dev local
+│   ├── package.json                                  # Scripts (type-check, build, test)
+│   └── README.md                                     # Documentação específica do backend
+├── frontend/                                         # Painel SPA React + Vite + Tailwind CSS (Garage Night)
+│   ├── public/                                       # Cartografia de San Andreas e fontes locais
+│   ├── scripts/run-tests.mjs                         # Executor offline de testes (esbuild + node --test)
 │   ├── src/
-│   │   ├── components/
-│   │   │   ├── common/                             # DemoModeBanner, QueryErrorState e TimeWindowSelector
-│   │   │   ├── dashboard/                          # EconomyOverviewChart, HeatmapView, MetricCard, RecentActivity
-│   │   │   ├── economy/transaction-table.tsx       # Livro-razão de transações com leitura de metadata
-│   │   │   ├── layout/                             # AppLayout responsivo (drawer mobile) e BrandLogo
-│   │   │   ├── players/                            # PlayerTable, PlayerDetailsDialog e TelemetryMeter
-│   │   │   └── ui/                                 # Primitivos React puros estilizados no Garage Night
-│   │   ├── contexts/analytics-socket-context.tsx   # Conexão Socket.IO única com multiplexação de listeners
-│   │   ├── hooks/                                  # useAnalyticsSocket e useDebouncedValue
-│   │   ├── lib/                                    # cn, formatters e matemática espacial (san-andreas-map.ts)
-│   │   ├── mocks/telemetry-snapshot.ts             # Dataset isolado para o Modo Snapshot Local
-│   │   ├── pages/                                  # dashboard, players, economy, fines, resources, login, register
-│   │   ├── services/                               # http-client Axios e módulos auth/analytics/players/economy
-│   │   ├── stores/                                 # Stores Zustand (auth-store e dashboard-store)
-│   │   ├── styles/                                 # Tokens CSS Garage Night e estilos globais
-│   │   ├── types/telemetry.ts                      # Contratos TypeScript estritos (zero any)
-│   │   ├── app.tsx                                 # Roteamento autenticado e público
-│   │   └── main.tsx                                # Entry point React + React Query
-│   ├── .env.example                                # URLs VITE_API_URL e VITE_WS_URL
-│   ├── package.json                                # Dependências enxutas e scripts (dev, type-check, build)
-│   └── README.md                                   # Documentação específica do frontend
-├── mta_analytics_resource/                         # Resource Lua 100% server-side para MTA:SA
+│   │   ├── components/                               # common (incl. ErrorBoundary), dashboard, economy, layout, players, ui
+│   │   ├── contexts/analytics-socket-context.tsx     # Conexão Socket.IO única com multiplexação de listeners
+│   │   ├── hooks/                                    # useAnalyticsSocket e useDebouncedValue
+│   │   ├── lib/                                      # cn, formatters, query-client, san-andreas-map, ws-url (+ .spec.ts)
+│   │   ├── mocks/telemetry-snapshot.ts               # Dataset isolado para o Modo Snapshot Local (+ .spec.ts)
+│   │   ├── pages/                                    # dashboard, players, economy, fines, resources, operators, login, register
+│   │   ├── services/                                 # http-client Axios e módulos auth/analytics/players/economy
+│   │   ├── stores/                                   # Stores Zustand (auth-store e dashboard-store + .spec.ts)
+│   │   ├── styles/                                   # Tokens CSS Garage Night e estilos globais
+│   │   ├── types/telemetry.ts                        # Contratos TypeScript estritos (zero any)
+│   │   ├── app.tsx                                   # Roteamento lazy-loaded autenticado e público
+│   │   └── main.tsx                                  # Entry point React + ErrorBoundary + React Query
+│   ├── .env.example                                  # URLs VITE_API_URL e VITE_WS_URL
+│   ├── Dockerfile                                    # Build Vite + Nginx Alpine
+│   ├── nginx.conf                                    # Proxy reverso /api/ e /socket.io/, /healthz e headers CSP
+│   ├── package.json                                  # Scripts (dev, type-check, test, build)
+│   ├── vite.config.ts                                # Manual vendor chunks (react, charts, query, socket)
+│   └── README.md                                     # Documentação específica do frontend
+├── mta_analytics_resource/                           # Resource Lua 100% server-side para MTA:SA
 │   ├── server/
-│   │   ├── collectors/                             # combat-events.lua, player-details.lua, player-events.lua
-│   │   ├── core/                                   # crypto.lua, exports.lua, queue.lua, request.lua, utils.lua
-│   │   ├── config.lua                              # Credenciais HTTP, intervalos, chaves elementData e debug
-│   │   └── main.lua                                # Timers de heartbeat, posição, status sync e shutdown flush
-│   ├── meta.xml                                    # Manifesto, ordem de scripts server-side, exports e ACL
-│   └── README.md                                   # Documentação específica do resource Lua
-├── docs/images/                                    # Capturas reais do painel usadas neste README
-└── README.md                                       # Visão geral completa do projeto
+│   │   ├── collectors/                               # combat-events.lua, player-details.lua, player-events.lua
+│   │   ├── core/                                     # crypto.lua, exports.lua, queue.lua, request.lua, utils.lua
+│   │   ├── config.lua                                # Leitura de settings.xml e secrets.json, intervalos e debug
+│   │   ├── main.lua                                  # Timers, restoreSpool (start) e persistSpool/flush (stop)
+│   │   └── secrets.example.json                      # Template para criação de server/secrets.json
+│   ├── meta.xml                                      # Manifesto server-only, exports e ACL
+│   └── README.md                                     # Documentação específica do resource Lua
+├── docs/images/                                      # Capturas reais do painel usadas neste README
+├── docker-compose.yml                                # Stack completa (DB, Redis, migrator, backend, frontend Nginx)
+└── README.md                                         # Visão geral completa do projeto
 ```
 
 ---
 
 ## 🚀 Instalação, Ativação e Verificação
 
-### 1. Subir PostgreSQL e Redis (Docker)
+### Opção A — Stack Completa com Docker (Produção / Homologação)
+
+```bash
+docker compose up -d --build
+```
+
+- **Painel + Proxy Reverso Nginx**: `http://localhost:8080` (`/api/`, `/socket.io/` e `/healthz`)
+- **Migrations**: executadas automaticamente pelo serviço `backend-migrate` (`target: migrator`) antes da subida do `backend` (`target: runner`).
+
+### Opção B — Desenvolvimento Local
+
+#### 1. Subir PostgreSQL e Redis (Docker)
 
 ```bash
 cd backend
 docker-compose up -d
 ```
 
-### 2. Configurar e iniciar o Backend
+#### 2. Configurar e iniciar o Backend
 
 ```bash
 cd backend
@@ -192,7 +187,7 @@ npx prisma migrate deploy
 npm run start:dev
 ```
 
-### 3. Configurar e iniciar o Frontend
+#### 3. Configurar e iniciar o Frontend
 
 ```bash
 cd frontend
@@ -202,12 +197,12 @@ npm run dev
 ```
 
 - **Painel Web**: `http://localhost:5173` (sem backend ativo, use **Inspecionar Telemetria (Snapshot Local)** na tela de login)
-- **API REST**: `http://localhost:3000/api`
+- **API REST**: `http://localhost:3000/api` (healthcheck em `GET /api/health`)
 - **WebSocket**: `ws://localhost:3000/analytics`
 
-### 4. Ativação do Resource no Servidor MTA:SA
+### Ativação do Resource no Servidor MTA:SA
 
-1. Ajuste `Config.API.url`, `Config.API.key` e `Config.API.secret` em [`mta_analytics_resource/server/config.lua`](mta_analytics_resource/server/config.lua) alinhando com `MTA_API_KEYS` e `MTA_SECRET` do backend.
+1. Copie [`mta_analytics_resource/server/secrets.example.json`](mta_analytics_resource/server/secrets.example.json) para `mta_analytics_resource/server/secrets.json` e configure `apiUrl`, `apiKey` e `apiSecret` alinhando com `MTA_API_KEYS` e `MTA_SECRET` do backend (ou defina as mesmas settings no `settings.xml` do servidor MTA).
 2. Garanta permissão ACL para `function.fetchRemote` declarada em [`meta.xml`](mta_analytics_resource/meta.xml) (`aclrequest allow mta_analytics_resource all`).
 3. No console do servidor MTA:
 
@@ -216,14 +211,12 @@ refresh
 start mta_analytics_resource
 ```
 
-### 5. Verificação Automatizada
+### Verificação Automatizada
 
 ```bash
-# Backend: Prisma Client, tipagem estrita, build e testes unitários
 cd backend && npx prisma generate && npm run type-check && npm run build && npm test
 
-# Frontend: tipagem estrita e bundle de produção
-cd frontend && npm run type-check && npm run build
+cd frontend && npm run type-check && npm test && npm run build
 ```
 
 ---

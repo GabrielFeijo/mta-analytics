@@ -12,8 +12,16 @@ ENV VITE_WS_URL=$VITE_WS_URL
 RUN npm run build
 
 FROM nginx:1.27-alpine AS runner
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+ENV BACKEND_HOST=backend
+ENV BACKEND_PORT=3000
+ENV NGINX_ENVSUBST_FILTER=^BACKEND_
+
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1/healthz || exit 1
+
 CMD ["nginx", "-g", "daemon off;"]

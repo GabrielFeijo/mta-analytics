@@ -13,6 +13,7 @@ pnpm-debug.log*
 .env.local
 .env.*.local
 mta_analytics_resource/server/secrets.json
+mta_analytics_resource/server/pending-spool.json
 
 # Logs
 logs/

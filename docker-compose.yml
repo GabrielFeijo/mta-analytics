@@ -1,0 +1,107 @@
+services:
+  postgresql:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mta_analytics}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mta_analytics_password}
+      POSTGRES_DB: ${POSTGRES_DB:-mta_analytics}
+    volumes:
+      - postgresql_data:/var/lib/postgresql/data
+    networks:
+      - mta-analytics-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-mta_analytics} -d ${POSTGRES_DB:-mta_analytics}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-mta_analytics_redis_compose_secret}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-mta_analytics_redis_compose_secret}
+    command: ['sh', '-c', 'exec redis-server --requirepass "$$REDIS_PASSWORD"']
+    volumes:
+      - redis_data:/data
+    networks:
+      - mta-analytics-network
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend-migrate:
+    build:
+      context: ./backend
+      target: migrator
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mta_analytics}:${POSTGRES_PASSWORD:-mta_analytics_password}@postgresql:5432/${POSTGRES_DB:-mta_analytics}
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    networks:
+      - mta-analytics-network
+
+  backend:
+    build:
+      context: ./backend
+      target: runner
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mta_analytics}:${POSTGRES_PASSWORD:-mta_analytics_password}@postgresql:5432/${POSTGRES_DB:-mta_analytics}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-mta_analytics_redis_compose_secret}
+      JWT_SECRET: ${JWT_SECRET:-mta-analytics-compose-jwt-secret-override-me}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      MTA_API_KEYS: ${MTA_API_KEYS:-mta-analytics-compose-api-key-override-me}
+      MTA_SECRET: ${MTA_SECRET:-mta-analytics-compose-hmac-secret-override-me}
+      ALLOW_PUBLIC_REGISTRATION: ${ALLOW_PUBLIC_REGISTRATION:-false}
+      TRUST_PROXY: "1"
+      EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-14}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend-migrate:
+        condition: service_completed_successfully
+    networks:
+      - mta-analytics-network
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+        VITE_WS_URL: ""
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: backend
+      BACKEND_PORT: ${PORT:-3000}
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - mta-analytics-network
+
+volumes:
+  postgresql_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  mta-analytics-network:
+    driver: bridge
