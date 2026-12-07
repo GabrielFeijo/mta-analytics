@@ -24,6 +24,11 @@ local function safeKillTimer(timerHandle)
 end
 
 addEventHandler("onResourceStart", resourceRoot, function()
+    local restoredCount = MtaAnalyticsQueue.restoreSpool()
+    if restoredCount > 0 then
+        MtaAnalyticsUtils.debugLog("Spool restaurado com " .. tostring(restoredCount) .. " eventos pendentes.")
+    end
+
     MtaAnalyticsQueue.startTimer()
 
     heartbeatTimer = setTimer(function()
@@ -40,6 +45,9 @@ addEventHandler("onResourceStart", resourceRoot, function()
         bootTimer = nil
         MtaAnalyticsRequest.sendHeartbeat()
         MtaAnalyticsPlayerDetails.syncAll()
+        if #MtaAnalyticsQueue.events > 0 then
+            MtaAnalyticsQueue.flush(false)
+        end
     end, 2500, 1)
 
     MtaAnalyticsUtils.debugLog("Coletor server-only iniciado -> " .. tostring(Config.API.url))
@@ -60,5 +68,6 @@ addEventHandler("onResourceStop", resourceRoot, function()
     end
 
     MtaAnalyticsQueue.stopTimer()
+    MtaAnalyticsQueue.persistSpool()
     MtaAnalyticsQueue.flush(true)
 end)

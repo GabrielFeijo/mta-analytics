@@ -6,6 +6,7 @@ MtaAnalyticsQueue.totalDropped = 0
 
 local MAX_BACKEND_BATCH_SIZE = 200
 local MAX_FORCE_FLUSH_BATCHES = 3
+local SPOOL_FILE_PATH = "server/pending-spool.json"
 
 local function trimBufferIfNeeded()
     local maxSize = Config.Queue.maxBufferSize or 500
@@ -116,6 +117,90 @@ function MtaAnalyticsQueue.stopTimer()
         killTimer(MtaAnalyticsQueue.timer)
     end
     MtaAnalyticsQueue.timer = nil
+end
+
+function MtaAnalyticsQueue.clearSpoolIfEmpty()
+    if #MtaAnalyticsQueue.events == 0 and type(fileExists) == "function" and fileExists(SPOOL_FILE_PATH) then
+        if type(fileDelete) == "function" then
+            fileDelete(SPOOL_FILE_PATH)
+        end
+    end
+end
+
+function MtaAnalyticsQueue.persistSpool()
+    if #MtaAnalyticsQueue.events == 0 then
+        MtaAnalyticsQueue.clearSpoolIfEmpty()
+        return false
+    end
+    if type(fileCreate) ~= "function" or type(fileWrite) ~= "function" or type(fileClose) ~= "function" then
+        return false
+    end
+
+    local encoded = MtaAnalyticsUtils.encodeJsonObject({ events = MtaAnalyticsQueue.events })
+    local handle = fileCreate(SPOOL_FILE_PATH)
+    if not handle then
+        return false
+    end
+    fileWrite(handle, encoded)
+    fileClose(handle)
+    return true
+end
+
+function MtaAnalyticsQueue.restoreSpool()
+    if type(fileExists) ~= "function" or not fileExists(SPOOL_FILE_PATH) then
+        return 0
+    end
+    if type(fileOpen) ~= "function" or type(fileGetSize) ~= "function" or type(fileRead) ~= "function" or type(fileClose) ~= "function" then
+        return 0
+    end
+
+    local handle = fileOpen(SPOOL_FILE_PATH, true)
+    if not handle then
+        return 0
+    end
+    local size = fileGetSize(handle)
+    local raw = size > 0 and fileRead(handle, size) or ""
+    fileClose(handle)
+
+    if type(fileDelete) == "function" then
+        fileDelete(SPOOL_FILE_PATH)
+    end
+
+    if type(raw) ~= "string" or raw == "" or type(fromJSON) ~= "function" then
+        return 0
+    end
+
+    local parsed = fromJSON(raw)
+    if type(parsed) ~= "table" then
+        return 0
+    end
+    if parsed.events == nil and type(parsed[1]) == "table" then
+        parsed = parsed[1]
+    end
+    if type(parsed.events) ~= "table" then
+        return 0
+    end
+
+    local validEvents = {}
+    for i = 1, #parsed.events do
+        local ev = parsed.events[i]
+        if type(ev) == "table" and ev.eventType then
+            validEvents[#validEvents + 1] = ev
+        end
+    end
+
+    local restoredCount = #validEvents
+    if restoredCount > 0 then
+        local existing = MtaAnalyticsQueue.events
+        for i = 1, #existing do
+            validEvents[restoredCount + i] = existing[i]
+        end
+        MtaAnalyticsQueue.events = validEvents
+        MtaAnalyticsQueue.totalQueued = MtaAnalyticsQueue.totalQueued + restoredCount
+        trimBufferIfNeeded()
+    end
+
+    return restoredCount
 end
 
 function MtaAnalyticsQueue.getStatus()

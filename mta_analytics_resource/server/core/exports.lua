@@ -113,6 +113,13 @@ function logEvent(player, eventType, data)
             eventData[k] = v
         end
     end
+    if MtaAnalyticsUtils.isValidPlayer(eventData.targetPlayer) then
+        eventData.targetSerial = getPlayerSerial(eventData.targetPlayer)
+        eventData.targetName = MtaAnalyticsUtils.stripHex(getPlayerName(eventData.targetPlayer) or "")
+        eventData.targetPlayer = nil
+    elseif type(eventData.targetPlayer) == "userdata" then
+        eventData.targetPlayer = nil
+    end
     eventData.source_resource = sourceResource and getResourceName(sourceResource) or "unknown"
 
     local event = MtaAnalyticsUtils.buildPlayerEvent(eventType, player, eventData)

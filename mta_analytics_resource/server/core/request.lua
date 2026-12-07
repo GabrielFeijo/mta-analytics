@@ -79,7 +79,6 @@ local function isRecoverableFailure(responseInfo)
         return true
     end
     local statusCode = tonumber(responseInfo.statusCode) or 0
-    -- Erros 4xx (exceto 429 Too Many Requests) são permanentes: descartar o lote
     if statusCode >= 400 and statusCode < 500 and statusCode ~= 429 then
         return false
     end
@@ -140,6 +139,9 @@ function MtaAnalyticsRequest.sendBatch(events, skipAutoFlush)
         handleApiOutcome(ok, recoverable, "sendBatch", statusCode)
         if ok then
             MtaAnalyticsUtils.debugLog("Lote enviado com sucesso (" .. tostring(#events) .. " eventos).")
+            if MtaAnalyticsQueue and MtaAnalyticsQueue.clearSpoolIfEmpty then
+                MtaAnalyticsQueue.clearSpoolIfEmpty()
+            end
             if not skipAutoFlush and MtaAnalyticsQueue and #MtaAnalyticsQueue.events >= (Config.Queue.batchSize or 15) then
                 MtaAnalyticsQueue.flush(false)
             end

@@ -1,6 +1,10 @@
 MtaAnalyticsUtils = {}
 
 local lastNowMs = 0
+local clockAnchorWallMs = nil
+local clockAnchorTick = nil
+local sessionBootId = nil
+local eventSequence = 0
 
 function MtaAnalyticsUtils.isFiniteNumber(value)
     return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
@@ -41,13 +45,47 @@ end
 
 function MtaAnalyticsUtils.nowMs()
     local rt = getRealTime()
-    local subMs = type(getTickCount) == "function" and (getTickCount() % 1000) or 0
-    local ms = (rt and rt.timestamp or 0) * 1000 + subMs
-    if ms <= lastNowMs then
-        ms = lastNowMs + 1
+    local wallSecMs = ((rt and rt.timestamp) or 0) * 1000
+    if type(getTickCount) ~= "function" then
+        local ms = wallSecMs
+        if ms <= lastNowMs then
+            ms = lastNowMs + 1
+        end
+        lastNowMs = ms
+        return ms
     end
-    lastNowMs = ms
-    return ms
+
+    local tick = getTickCount()
+    local estimatedMs
+    if clockAnchorWallMs == nil or clockAnchorTick == nil then
+        clockAnchorWallMs = wallSecMs
+        clockAnchorTick = tick
+        estimatedMs = wallSecMs
+    else
+        estimatedMs = clockAnchorWallMs + (tick - clockAnchorTick)
+        if tick < clockAnchorTick or math.abs(estimatedMs - wallSecMs) > 2000 then
+            clockAnchorWallMs = wallSecMs
+            clockAnchorTick = tick
+            estimatedMs = wallSecMs
+        end
+    end
+
+    if estimatedMs <= lastNowMs then
+        estimatedMs = lastNowMs + 1
+    end
+    lastNowMs = estimatedMs
+    return estimatedMs
+end
+
+function MtaAnalyticsUtils.generateEventId()
+    if sessionBootId == nil then
+        local rt = type(getRealTime) == "function" and getRealTime() or nil
+        local ts = math.floor(math.max(0, tonumber(rt and rt.timestamp) or 0))
+        local tick = math.floor(math.max(0, type(getTickCount) == "function" and tonumber(getTickCount()) or 0))
+        sessionBootId = string.format("%x_%x_%06d", ts, tick, math.random(100000, 999999))
+    end
+    eventSequence = eventSequence + 1
+    return "evt_" .. sessionBootId .. "_" .. tostring(eventSequence)
 end
 
 function MtaAnalyticsUtils.isValidPlayer(player)
@@ -127,12 +165,12 @@ function MtaAnalyticsUtils.buildPlayerEvent(eventType, player, data)
     if charId and payloadData.id == nil then
         payloadData.id = charId
     end
-    -- Garante ao menos uma chave para que toJSON não serialize tabela vazia como []
     if next(payloadData) == nil then
         payloadData.source = "mta"
     end
 
     return {
+        eventId = MtaAnalyticsUtils.generateEventId(),
         eventType = tostring(eventType),
         playerSerial = getPlayerSerial(player) or "UNKNOWN_SERIAL",
         playerName = cleanName ~= "" and cleanName or rawName,

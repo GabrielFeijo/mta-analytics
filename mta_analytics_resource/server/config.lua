@@ -69,37 +69,32 @@ local function readConfigValue(settingName, secretKey, fallback)
     return fallback
 end
 
--- Configuração de conexão HTTP com o backend NestJS do MTA Analytics (server-only)
 Config.API = {
-    url = tostring(readConfigValue("apiUrl", "apiUrl", "http://127.0.0.1:3000/api/mta")), -- Endpoint base da API de ingestão
-    key = tostring(readConfigValue("apiKey", "apiKey", "mta-server-key-1")), -- Chave do servidor cadastrada em MTA_API_KEYS
-    secret = tostring(readConfigValue("apiSecret", "apiSecret", "your-super-secret-hmac-key-change-this-in-production")), -- Segredo compartilhado em MTA_SECRET
-    timeoutMs = 7000, -- Timeout de requisição HTTP em milissegundos
+    url = tostring(readConfigValue("apiUrl", "apiUrl", "http://127.0.0.1:3000/api/mta")),
+    key = tostring(readConfigValue("apiKey", "apiKey", "mta-server-key-1")),
+    secret = tostring(readConfigValue("apiSecret", "apiSecret", "your-super-secret-hmac-key-change-this-in-production")),
+    timeoutMs = 7000,
 }
 
--- Configuração de enfileiramento e envio em lotes (Batching)
 Config.Queue = {
-    batchSize = 15, -- Quantidade de eventos que dispara um flush imediato
-    flushIntervalMs = 5000, -- Intervalo periódico de envio da fila (ms)
-    maxBufferSize = 500, -- Limite máximo de eventos retidos em memória durante quedas da API
+    batchSize = 15,
+    flushIntervalMs = 5000,
+    maxBufferSize = 500,
 }
 
--- Intervalos de amostragem periódica e agregação do servidor (ms)
 Config.Intervals = {
-    heartbeatMs = 60000, -- Pulso de saúde do servidor (/heartbeat)
-    positionTrackMs = 30000, -- Amostragem de posição para o Mapa de Calor
-    statusSyncMs = 60000, -- Sincronização de saldo, banco, nível, emprego e status vital
-    damageAggregateMs = 1500, -- Janela de agregação para rajadas de dano (onPlayerDamage)
+    heartbeatMs = 60000,
+    positionTrackMs = 30000,
+    statusSyncMs = 60000,
+    damageAggregateMs = 1500,
 }
 
--- Disjuntor de proteção de rede (Circuit Breaker com backoff exponencial)
 Config.CircuitBreaker = {
-    maxConsecutiveFailures = 5, -- Falhas seguidas antes de abrir o circuito
-    cooldownMs = 30000, -- Cooldown inicial antes do estado HALF_OPEN (ms)
-    maxCooldownMs = 300000, -- Teto de backoff exponencial entre tentativas (5 min)
+    maxConsecutiveFailures = 5,
+    cooldownMs = 30000,
+    maxCooldownMs = 300000,
 }
 
--- Chaves de elementData utilizadas pelo gamemode para leitura de perfil do jogador
 Config.ElementDataKeys = {
     charId = "char:id",
     money = "char:money",
@@ -115,7 +110,6 @@ Config.ElementDataKeys = {
     faction = "char:dutyfaction",
 }
 
--- Coletores automáticos habilitados
 Config.Collectors = {
     PLAYER_JOIN = true,
     PLAYER_QUIT = true,
@@ -129,12 +123,11 @@ Config.Collectors = {
     PLAYER_POSITION = true,
 }
 
--- Logs de diagnóstico no console do servidor (outputDebugString)
 Config.Debug = readBoolSetting("debug", false)
 
 if tostring(Config.API.secret):find("change-this", 1, true) then
     outputDebugString(
-        "[mta_analytics_resource] AVISO: usando MTA_SECRET padrão. Configure apiSecret no meta.xml/settings.xml.",
+        "[mta_analytics_resource] AVISO: usando MTA_SECRET padrão. Configure apiSecret em server/secrets.json ou settings.xml.",
         2
     )
 end
