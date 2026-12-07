@@ -199,9 +199,13 @@ export function HeatmapView() {
               )}
             </div>
 
-            <div className="pointer-events-none absolute bottom-2.5 right-2.5 flex items-center gap-2 rounded-sm border border-line bg-bg1/95 px-2.5 py-1 text-2xs text-ink-dim">
+            <div className="pointer-events-none absolute bottom-2.5 right-2.5 flex items-center gap-2 rounded-sm border border-line bg-bg1 px-2.5 py-1 text-2xs text-ink-dim">
               <span>Baixa</span>
-              <span className="h-2 w-16 rounded-sm bg-gradient-to-r from-brass/40 via-brass to-signal" />
+              <span className="flex items-center gap-0.5" aria-hidden="true">
+                <span className="h-2 w-4 rounded-sm bg-brass/35" />
+                <span className="h-2 w-4 rounded-sm bg-brass" />
+                <span className="h-2 w-4 rounded-sm bg-signal" />
+              </span>
               <span>Crítica</span>
             </div>
           </div>

@@ -29,6 +29,7 @@ export function Dialog({
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('[role="listbox"]')) return;
         onOpenChange(false);
       }
     };

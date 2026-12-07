@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
@@ -29,6 +30,10 @@ import {
 import { QueryErrorState } from '@/components/common/query-error-state';
 
 const ROLE_OPTIONS: UserRole[] = ['VIEWER', 'MODERATOR', 'ADMIN'];
+const ROLE_SELECT_OPTIONS = ROLE_OPTIONS.map((option) => ({
+  value: option,
+  label: option,
+}));
 
 const ROLE_VARIANT: Record<UserRole, 'brass' | 'ok' | 'secondary'> = {
   ADMIN: 'brass',
@@ -220,24 +225,20 @@ export default function Operators() {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <select
-                          aria-label={`Permissão de ${op.username}`}
+                        <Select
+                          ariaLabel={`Permissão de ${op.username}`}
+                          size="sm"
                           value={op.role}
                           disabled={roleMutation.isPending || isSelf}
-                          onChange={(e) =>
+                          options={ROLE_SELECT_OPTIONS}
+                          onChange={(nextRole) =>
                             roleMutation.mutate({
                               id: op.id,
-                              nextRole: e.target.value as UserRole,
+                              nextRole,
                             })
                           }
-                          className="h-7 rounded-sm border border-line bg-bg2 px-2 font-mono text-2xs text-ink outline-none transition-colors focus:border-line-strong disabled:opacity-40"
-                        >
-                          {ROLE_OPTIONS.map((option) => (
-                            <option key={option} value={option}>
-                              {option}
-                            </option>
-                          ))}
-                        </select>
+                          className="w-32"
+                        />
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right font-mono text-2xs tabular-nums text-ink-faint">
                         {formatDate(op.createdAt)}
@@ -337,18 +338,14 @@ export default function Operators() {
               <label htmlFor="op-role" className="mb-1 block text-2xs text-ink-dim">
                 Nível de Permissão (RBAC)
               </label>
-              <select
+              <Select
                 id="op-role"
+                ariaLabel="Nível de Permissão (RBAC)"
                 value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="flex h-8 w-full rounded-sm border border-line bg-bg2 px-2.5 font-mono text-xs text-ink outline-none focus:border-line-strong"
-              >
-                {ROLE_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
+                options={ROLE_SELECT_OPTIONS}
+                onChange={setRole}
+                className="w-full"
+              />
             </div>
 
             <DialogFooter className="pt-2">

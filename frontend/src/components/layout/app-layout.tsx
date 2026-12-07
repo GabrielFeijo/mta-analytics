@@ -170,7 +170,7 @@ function LayoutShell({ children }: AppLayoutProps) {
       </aside>
 
       <div className="flex min-h-screen flex-1 flex-col lg:pl-60">
-        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between border-b border-line bg-bg1/95 px-4 backdrop-blur-sm sm:px-6">
+        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between border-b border-line bg-bg1 px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
