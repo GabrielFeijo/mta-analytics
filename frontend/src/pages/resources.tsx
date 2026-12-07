@@ -142,7 +142,7 @@ export default function Resources() {
                   </TableHeader>
                   <TableBody>
                     {raceActivity.map((item, idx) => {
-                      const isEarn = item.type === 'EARN';
+                      const isEarn = item.type === 'EARN' || item.type === 'TRANSFER_IN';
                       return (
                         <TableRow key={item.id || idx}>
                           <TableCell className="font-medium text-ink">

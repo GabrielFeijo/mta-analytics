@@ -31,44 +31,47 @@ function resetClientTelemetryState(): void {
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
-      token: null,
-      user: null,
-      isAuthenticated: false,
-      isDemoMode: false,
+    (set, get, api) => {
+      (api as typeof api & { getServerState?: () => AuthState }).getServerState = get;
+      return {
+        token: null,
+        user: null,
+        isAuthenticated: false,
+        isDemoMode: false,
 
-      setAuth: (token, user) => {
-        resetClientTelemetryState();
-        set({
-          token,
-          user,
-          isAuthenticated: true,
-          isDemoMode: false,
-        });
-      },
+        setAuth: (token, user) => {
+          resetClientTelemetryState();
+          set({
+            token,
+            user,
+            isAuthenticated: true,
+            isDemoMode: false,
+          });
+        },
 
-      setUser: (user) => set({ user }),
+        setUser: (user) => set({ user }),
 
-      enterDemoMode: () => {
-        resetClientTelemetryState();
-        set({
-          token: DEMO_TOKEN,
-          user: DEMO_USER,
-          isAuthenticated: true,
-          isDemoMode: true,
-        });
-      },
+        enterDemoMode: () => {
+          resetClientTelemetryState();
+          set({
+            token: DEMO_TOKEN,
+            user: DEMO_USER,
+            isAuthenticated: true,
+            isDemoMode: true,
+          });
+        },
 
-      logout: () => {
-        resetClientTelemetryState();
-        set({
-          token: null,
-          user: null,
-          isAuthenticated: false,
-          isDemoMode: false,
-        });
-      },
-    }),
+        logout: () => {
+          resetClientTelemetryState();
+          set({
+            token: null,
+            user: null,
+            isAuthenticated: false,
+            isDemoMode: false,
+          });
+        },
+      };
+    },
     {
       name: 'auth-storage',
     },

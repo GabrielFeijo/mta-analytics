@@ -7,17 +7,31 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TelemetryMeter } from './telemetry-meter';
 import { analyticsApi } from '@/services/analytics-api';
 import { playersApi } from '@/services/players-api';
-import { Player, PlayerActivityEvent } from '@/types/telemetry';
+import { Player, PlayerActivityEvent, TransactionType } from '@/types/telemetry';
 import { QueryErrorState } from '@/components/common/query-error-state';
 import {
   formatCurrency,
+  formatDate,
   formatPlaytimeHours,
   formatTime,
   resolvePlayerPlaytime,
 } from '@/lib/formatters';
+
+const TRANSACTION_BADGE: Record<
+  TransactionType,
+  { label: string; isInflow: boolean; variant: 'ok' | 'brass' | 'default' }
+> = {
+  EARN: { label: 'RECEITA', isInflow: true, variant: 'ok' },
+  TRANSFER_IN: { label: 'TRANSF. IN', isInflow: true, variant: 'brass' },
+  ADMIN_ADD: { label: 'CRÉDITO', isInflow: true, variant: 'ok' },
+  SPEND: { label: 'DESPESA', isInflow: false, variant: 'default' },
+  TRANSFER_OUT: { label: 'TRANSF. OUT', isInflow: false, variant: 'default' },
+  ADMIN_REMOVE: { label: 'DÉBITO', isInflow: false, variant: 'default' },
+};
 
 interface PlayerDetailsDialogProps {
   playerId: number | null;
@@ -41,7 +55,11 @@ export function PlayerDetailsDialog({
     enabled: Boolean(playerId) && open,
   });
 
-  const { data: activity = [] } = useQuery<PlayerActivityEvent[]>({
+  const {
+    data: activity = [],
+    isError: isActivityError,
+    refetch: refetchActivity,
+  } = useQuery<PlayerActivityEvent[]>({
     queryKey: ['player-activity', playerId],
     queryFn: () => analyticsApi.getPlayerActivity(playerId!, 24),
     enabled: Boolean(playerId) && open,
@@ -166,51 +184,157 @@ export function PlayerDetailsDialog({
               </div>
             </div>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-dim">
-                  Timeline de Eventos (24h)
-                </h4>
-                <span className="font-mono text-2xs text-ink-faint">
-                  {activity.length} registros
-                </span>
-              </div>
-              <div className="max-h-[150px] space-y-1.5 overflow-y-auto rounded-sm border border-line bg-bg0 p-2.5">
-                {activity.length === 0 ? (
-                  <div className="py-4 text-center text-2xs text-ink-dim">
-                    Nenhuma atividade registrada nesta janela.
-                  </div>
-                ) : (
-                  activity.map((ev, idx) => {
-                    const desc = ev.data?.description;
-                    const vehicle = ev.data?.vehicleName;
-                    const label =
-                      (typeof desc === 'string' && desc) ||
-                      (typeof vehicle === 'string' && vehicle) ||
-                      (ev.positionX !== undefined && ev.positionX !== null
-                        ? `Posição X:${Math.round(ev.positionX)} Y:${Math.round(ev.positionY ?? 0)}`
-                        : 'Evento registrado');
+            <Tabs defaultValue="timeline" className="space-y-2">
+              <TabsList className="w-full justify-start">
+                <TabsTrigger value="timeline">Timeline (24h)</TabsTrigger>
+                <TabsTrigger value="transactions">
+                  Transações ({player.transactions?.length || 0})
+                </TabsTrigger>
+                <TabsTrigger value="sessions">
+                  Sessões ({player.sessions?.length || 0})
+                </TabsTrigger>
+              </TabsList>
 
-                    return (
+              <TabsContent value="timeline" className="mt-2">
+                {isActivityError ? (
+                  <QueryErrorState
+                    message="Não foi possível carregar a timeline de atividades (24h)."
+                    onRetry={() => void refetchActivity()}
+                  />
+                ) : (
+                  <div className="max-h-[170px] space-y-1.5 overflow-y-auto rounded-sm border border-line bg-bg0 p-2.5">
+                    {activity.length === 0 ? (
+                      <div className="py-4 text-center text-2xs text-ink-dim">
+                        Nenhuma atividade registrada nesta janela.
+                      </div>
+                    ) : (
+                      activity.map((ev, idx) => {
+                        const desc = ev.data?.description;
+                        const vehicle = ev.data?.vehicleName;
+                        const label =
+                          (typeof desc === 'string' && desc) ||
+                          (typeof vehicle === 'string' && vehicle) ||
+                          (ev.positionX !== undefined && ev.positionX !== null
+                            ? `Posição X:${Math.round(ev.positionX)} Y:${Math.round(ev.positionY ?? 0)}`
+                            : 'Evento registrado');
+
+                        return (
+                          <div
+                            key={ev.id || idx}
+                            className="flex items-center justify-between gap-2 border-b border-line/50 pb-1.5 text-xs last:border-b-0 last:pb-0"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono text-2xs text-brass">
+                                [{ev.eventType}]
+                              </span>{' '}
+                              <span className="text-ink-dim">{label}</span>
+                            </div>
+                            <span className="shrink-0 font-mono text-2xs tabular-nums text-ink-faint">
+                              {formatTime(ev.timestamp)}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="transactions" className="mt-2">
+                <div className="max-h-[170px] space-y-1.5 overflow-y-auto rounded-sm border border-line bg-bg0 p-2.5">
+                  {!player.transactions || player.transactions.length === 0 ? (
+                    <div className="py-4 text-center text-2xs text-ink-dim">
+                      Nenhuma transação recente registrada para este piloto.
+                    </div>
+                  ) : (
+                    player.transactions.map((tx, idx) => {
+                      const meta = TRANSACTION_BADGE[tx.type] || {
+                        label: tx.type,
+                        isInflow: false,
+                        variant: 'default' as const,
+                      };
+                      return (
+                        <div
+                          key={tx.id || idx}
+                          className="flex items-center justify-between gap-2 border-b border-line/50 pb-1.5 text-xs last:border-b-0 last:pb-0"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant={meta.variant} className="font-mono text-[10px]">
+                                {meta.label}
+                              </Badge>
+                              <span className="truncate font-mono text-2xs text-ink">
+                                {tx.source}
+                              </span>
+                            </div>
+                            {tx.description && (
+                              <p className="truncate text-2xs text-ink-dim">{tx.description}</p>
+                            )}
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <div
+                              className={`font-mono text-xs font-medium tabular-nums ${
+                                meta.isInflow ? 'text-ok' : 'text-signal'
+                              }`}
+                            >
+                              {meta.isInflow ? '+' : '-'} {formatCurrency(Number(tx.amount) || 0)}
+                            </div>
+                            <div className="font-mono text-[10px] tabular-nums text-ink-faint">
+                              {formatDate(tx.timestamp)} · {formatTime(tx.timestamp)}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </TabsContent>
+
+              <TabsContent value="sessions" className="mt-2">
+                <div className="max-h-[170px] space-y-1.5 overflow-y-auto rounded-sm border border-line bg-bg0 p-2.5">
+                  {!player.sessions || player.sessions.length === 0 ? (
+                    <div className="py-4 text-center text-2xs text-ink-dim">
+                      Nenhuma sessão registrada para este piloto.
+                    </div>
+                  ) : (
+                    player.sessions.map((session, idx) => (
                       <div
-                        key={ev.id || idx}
+                        key={session.id || idx}
                         className="flex items-center justify-between gap-2 border-b border-line/50 pb-1.5 text-xs last:border-b-0 last:pb-0"
                       >
-                        <div className="min-w-0">
-                          <span className="font-mono text-2xs text-brass">
-                            [{ev.eventType}]
-                          </span>{' '}
-                          <span className="text-ink-dim">{label}</span>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-2xs text-ink">
+                            <span>Entrada: {formatDate(session.loginAt)}</span>
+                            {!session.logoutAt ? (
+                              <Badge variant="ok" className="font-mono text-[10px]">
+                                Ativa
+                              </Badge>
+                            ) : (
+                              <span className="text-ink-dim">
+                                · Saída: {formatDate(session.logoutAt)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-[10px] text-ink-faint">
+                            <span>
+                              Duração:{' '}
+                              {session.duration !== null && session.duration !== undefined
+                                ? `${session.duration} min`
+                                : 'Em andamento'}
+                            </span>
+                            {session.ip && (
+                              <Badge variant="secondary" className="font-mono text-[10px]">
+                                IP {session.ip}
+                              </Badge>
+                            )}
+                          </div>
                         </div>
-                        <span className="shrink-0 font-mono text-2xs tabular-nums text-ink-faint">
-                          {formatTime(ev.timestamp)}
-                        </span>
                       </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
+                    ))
+                  )}
+                </div>
+              </TabsContent>
+            </Tabs>
           </div>
         ) : (
           <div className="py-8 text-center text-xs text-ink-dim">

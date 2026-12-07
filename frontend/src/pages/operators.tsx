@@ -36,6 +36,13 @@ const ROLE_VARIANT: Record<UserRole, 'brass' | 'ok' | 'secondary'> = {
   VIEWER: 'secondary',
 };
 
+function extractApiErrorMessage(err: unknown, fallback: string): string {
+  const axiosErr = err as AxiosError<{ message?: string | string[] }>;
+  const msg = axiosErr.response?.data?.message;
+  const resolved = Array.isArray(msg) ? msg[0] : msg;
+  return resolved || fallback;
+}
+
 export default function Operators() {
   const queryClient = useQueryClient();
   const { user: currentUser, isDemoMode } = useAuthStore();
@@ -45,6 +52,8 @@ export default function Operators() {
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('VIEWER');
   const [formError, setFormError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [pendingDeleteOperator, setPendingDeleteOperator] = useState<OperatorRecord | null>(null);
 
   const {
     data: operators = [],
@@ -70,13 +79,10 @@ export default function Operators() {
       setPassword('');
       setRole('VIEWER');
       setFormError('');
+      setActionError('');
     },
     onError: (err) => {
-      const axiosErr = err as AxiosError<{ message?: string | string[] }>;
-      const msg = axiosErr.response?.data?.message;
-      setFormError(
-        (Array.isArray(msg) ? msg[0] : msg) || 'Não foi possível cadastrar o operador.',
-      );
+      setFormError(extractApiErrorMessage(err, 'Não foi possível cadastrar o operador.'));
     },
   });
 
@@ -84,6 +90,7 @@ export default function Operators() {
     mutationFn: ({ id, nextRole }: { id: number; nextRole: UserRole }) =>
       authApi.updateOperatorRole(id, nextRole),
     onSuccess: (updated) => {
+      setActionError('');
       if (isDemoMode) {
         queryClient.setQueryData<OperatorRecord[]>(['operators'], (prev = []) =>
           prev.map((op) => (op.id === updated.id ? { ...op, role: updated.role } : op)),
@@ -92,11 +99,18 @@ export default function Operators() {
         void queryClient.invalidateQueries({ queryKey: ['operators'] });
       }
     },
+    onError: (err) => {
+      setActionError(
+        extractApiErrorMessage(err, 'Não foi possível atualizar a permissão do operador.'),
+      );
+    },
   });
 
   const deleteMutation = useMutation({
     mutationFn: authApi.deleteOperator,
     onSuccess: (_, deletedId) => {
+      setActionError('');
+      setPendingDeleteOperator(null);
       if (isDemoMode) {
         queryClient.setQueryData<OperatorRecord[]>(['operators'], (prev = []) =>
           prev.filter((op) => op.id !== deletedId),
@@ -104,6 +118,10 @@ export default function Operators() {
       } else {
         void queryClient.invalidateQueries({ queryKey: ['operators'] });
       }
+    },
+    onError: (err) => {
+      setPendingDeleteOperator(null);
+      setActionError(extractApiErrorMessage(err, 'Não foi possível remover o operador.'));
     },
   });
 
@@ -117,7 +135,10 @@ export default function Operators() {
     return (
       <QueryErrorState
         message="Não foi possível carregar a lista de operadores."
-        onRetry={() => void refetch()}
+        onRetry={() => {
+          setActionError('');
+          void refetch();
+        }}
       />
     );
   }
@@ -148,6 +169,23 @@ export default function Operators() {
         </CardHeader>
 
         <CardContent className="p-0">
+          {actionError && (
+            <div
+              role="alert"
+              className="m-4 mb-0 flex items-center justify-between gap-3 rounded-sm border border-line border-l-2 border-l-signal bg-bg2 px-3 py-2 text-xs text-ink"
+            >
+              <span>{actionError}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setActionError('')}
+              >
+                Fechar
+              </Button>
+            </div>
+          )}
+
           {isLoading ? (
             <div className="py-12 text-center text-xs text-ink-dim">
               Carregando operadores autorizados…
@@ -210,7 +248,10 @@ export default function Operators() {
                           variant="outline"
                           size="icon"
                           disabled={isSelf || deleteMutation.isPending}
-                          onClick={() => deleteMutation.mutate(op.id)}
+                          onClick={() => {
+                            setActionError('');
+                            setPendingDeleteOperator(op);
+                          }}
                           title={
                             isSelf
                               ? 'Você não pode excluir sua própria conta'
@@ -257,6 +298,7 @@ export default function Operators() {
                 placeholder="Ex: Moderador_RP"
                 required
                 minLength={3}
+                maxLength={40}
               />
             </div>
 
@@ -271,6 +313,7 @@ export default function Operators() {
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="operador@servidor.rp"
                 required
+                maxLength={160}
               />
             </div>
 
@@ -286,6 +329,7 @@ export default function Operators() {
                 placeholder="Mínimo 6 caracteres"
                 required
                 minLength={6}
+                maxLength={72}
               />
             </div>
 
@@ -316,6 +360,71 @@ export default function Operators() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(pendingDeleteOperator)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            setPendingDeleteOperator(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>Confirmar Remoção de Operador</DialogTitle>
+            <DialogDescription>
+              Revise os dados da conta antes de revogar o acesso operacional.
+            </DialogDescription>
+          </DialogHeader>
+
+          {pendingDeleteOperator && (
+            <div className="space-y-3">
+              <div className="space-y-2 rounded-sm border border-line bg-bg2 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-dim">Operador</span>
+                  <span className="font-medium text-ink">{pendingDeleteOperator.username}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-dim">E-mail</span>
+                  <span className="font-mono text-ink">{pendingDeleteOperator.email}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-dim">Cargo RBAC</span>
+                  <Badge variant={ROLE_VARIANT[pendingDeleteOperator.role]} className="font-mono">
+                    {pendingDeleteOperator.role}
+                  </Badge>
+                </div>
+              </div>
+
+              <div className="rounded-sm border border-line border-l-2 border-l-signal bg-bg2 p-2.5 text-xs text-ink-dim">
+                Atenção: todas as sessões ativas deste operador serão revogadas imediatamente e a
+                conta perderá acesso ao painel.
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleteMutation.isPending}
+              onClick={() => setPendingDeleteOperator(null)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteMutation.isPending || !pendingDeleteOperator}
+              onClick={() =>
+                pendingDeleteOperator && deleteMutation.mutate(pendingDeleteOperator.id)
+              }
+            >
+              {deleteMutation.isPending ? 'Removendo…' : 'Confirmar Remoção'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

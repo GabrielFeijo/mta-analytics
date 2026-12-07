@@ -79,7 +79,7 @@ export const authApi = {
         await httpClient.post('/auth/logout');
       }
     } catch {
-      // Clear local session even if backend revocation fails
+      void 0;
     } finally {
       logout();
     }

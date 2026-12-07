@@ -119,6 +119,19 @@ export interface PlayerSession {
   ip?: string | null;
 }
 
+export interface PlayerRelationship {
+  id: number;
+  type: string;
+  strength: number;
+  interactions: number;
+  lastSeen: string;
+  playerB?: {
+    id: number;
+    lastUsername?: string | null;
+    serial: string;
+  };
+}
+
 export interface Player {
   id: number;
   serial: string;
@@ -142,6 +155,7 @@ export interface Player {
   faction?: string | null;
   sessions?: PlayerSession[];
   transactions?: Transaction[];
+  relationships?: PlayerRelationship[];
 }
 
 export interface PlayerActivityEvent {

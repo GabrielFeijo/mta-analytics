@@ -9,10 +9,15 @@ import {
   useState,
 } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { resolveWebSocketBaseUrl } from '@/lib/ws-url';
 import { authApi } from '@/services/auth-api';
 import { useAuthStore } from '@/stores/auth-store';
 
-const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:3000';
+const WS_URL = resolveWebSocketBaseUrl(
+  import.meta.env.VITE_WS_URL,
+  import.meta.env.DEV,
+  typeof window !== 'undefined' ? window.location.origin : undefined,
+);
 
 type SocketListener<T = unknown> = (data: T) => void;
 
